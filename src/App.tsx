@@ -69,6 +69,16 @@ function writeHashRoute(route: AppRoute, productId?: string | null): void {
   }
 }
 
+function cleanOAuthQueryParams(): void {
+  if (typeof window !== 'undefined' && window.location.search.includes('code=')) {
+    window.history.replaceState(
+      {},
+      document.title,
+      window.location.pathname + window.location.hash,
+    );
+  }
+}
+
 export function App() {
   const [resources, setResources] = useState<Resource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -201,6 +211,7 @@ export function App() {
 
     authService.getActiveSession().then((sessionUser) => {
       if (mounted && sessionUser) {
+        cleanOAuthQueryParams();
         setCurrentUser(sessionUser);
         const parsed = parseHashState();
         if (parsed.productId) {
@@ -217,6 +228,9 @@ export function App() {
 
     const unsubscribe = authService.subscribeToAuthChanges((sessionUser) => {
       if (!mounted) return;
+      if (sessionUser) {
+        cleanOAuthQueryParams();
+      }
       setCurrentUser(sessionUser);
       if (sessionUser) {
         const parsed = parseHashState();
