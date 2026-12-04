@@ -57,7 +57,7 @@ export const DEMO_ACCOUNTS = {
 };
 
 function getConfiguredAdminEmails(): string[] {
-  const raw = (import.meta.env.VITE_ADMIN_EMAILS as string | undefined) || '';
+  const raw = (import.meta.env.ADMIN_EMAILS as string | undefined) || '';
   return raw
     .split(',')
     .map((e) => e.trim().toLowerCase())
@@ -200,7 +200,7 @@ export const authService = {
   async signInWithGoogle(): Promise<{ redirected: boolean }> {
     if (!supabase) {
       throw new Error(
-        'Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env (see .env.example) to enable live Google Login.',
+        'Supabase is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in .env (see .env.example) to enable live Google Login.',
       );
     }
 
