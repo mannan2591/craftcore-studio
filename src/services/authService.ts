@@ -12,6 +12,7 @@ import {
   OWNER_EMAIL,
   roleService,
 } from './roleService';
+import { userDirectoryService } from './userDirectoryService';
 
 interface StoredAccount extends AuthUser {
   password: string;
@@ -62,7 +63,7 @@ export const DEMO_ACCOUNTS = {
   },
 };
 
-function getConfiguredAdminEmails(): string[] {
+export function getConfiguredAdminEmails(): string[] {
   const raw = (import.meta.env.ADMIN_EMAILS as string | undefined) || '';
   const list = raw
     .split(',')
@@ -181,6 +182,7 @@ function saveSession(user: AuthUser | null): void {
       localStorage.removeItem(SESSION_STORAGE_KEY);
     } else {
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user));
+      userDirectoryService.recordSignedInUser(user);
     }
   } catch {
     // Ignore storage errors
@@ -197,6 +199,12 @@ export const authService = {
       const { data, error } = await supabase.auth.getSession();
       if (!error && data.session?.user) {
         const mapped = mapSupabaseUser(data.session.user);
+        if (!isOwnerAccount(mapped.email)) {
+          const dbRole = await userDirectoryService.fetchSupabaseRole(mapped.id);
+          if (dbRole && dbRole !== 'owner') {
+            mapped.role = dbRole;
+          }
+        }
         saveSession(mapped);
         return mapped;
       }
@@ -260,6 +268,12 @@ export const authService = {
         throw new Error(error?.message || 'Unable to sign in with Supabase.');
       }
       const mapped = mapSupabaseUser(data.user);
+      if (!isOwnerAccount(mapped.email)) {
+        const dbRole = await userDirectoryService.fetchSupabaseRole(mapped.id);
+        if (dbRole && dbRole !== 'owner') {
+          mapped.role = dbRole;
+        }
+      }
       saveSession(mapped);
       return mapped;
     }
@@ -317,6 +331,12 @@ export const authService = {
         );
       }
       const mapped = mapSupabaseUser(data.user);
+      if (!isOwnerAccount(mapped.email)) {
+        const dbRole = await userDirectoryService.fetchSupabaseRole(mapped.id);
+        if (dbRole && dbRole !== 'owner') {
+          mapped.role = dbRole;
+        }
+      }
       saveSession(mapped);
       return mapped;
     }
@@ -345,11 +365,19 @@ export const authService = {
     return publicUser;
   },
 
-  listKnownAccounts(): Array<{ email: string; username: string; provider: string }> {
+  listKnownAccounts(): Array<{
+    id: string;
+    email: string;
+    username: string;
+    provider: string;
+    createdAt: string;
+  }> {
     return readAccounts().map((acc) => ({
+      id: acc.id,
       email: acc.email,
       username: acc.username,
       provider: acc.provider ?? 'email',
+      createdAt: acc.createdAt,
     }));
   },
 

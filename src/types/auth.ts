@@ -58,6 +58,18 @@ export interface AuthUser {
   createdAt: string;
 }
 
+export interface DirectoryUser {
+  id: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  provider: AuthProvider;
+  avatarUrl?: string;
+  createdAt: string;
+  lastSeenAt?: string;
+  source: 'supabase' | 'local' | 'assignment';
+}
+
 export interface SignInCredentials {
   email: string;
   password: string;

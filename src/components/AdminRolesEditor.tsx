@@ -1,26 +1,38 @@
 import {
+  Check,
+  Copy,
   Crown,
+  Database,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Trash2,
   UserPlus,
+  Users,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { authService } from '../services/authService';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { authService, getConfiguredAdminEmails } from '../services/authService';
 import {
   isOwnerAccount,
   OWNER_EMAIL,
   ROLE_BADGE_CLASSES,
   roleService,
 } from '../services/roleService';
+import {
+  SUPABASE_USER_DIRECTORY_SQL,
+  userDirectoryService,
+} from '../services/userDirectoryService';
 import type {
   AuthUser,
+  DirectoryUser,
   RoleBadgeColor,
   RolePermissions,
   RoleState,
 } from '../types/auth';
+import { copyTextToClipboard } from '../utils/shareUrl';
 
 interface AdminRolesEditorProps {
   currentUser: AuthUser;
@@ -66,6 +78,13 @@ export function AdminRolesEditor({
 }: AdminRolesEditorProps) {
   const isOwner = isOwnerAccount(currentUser.email);
 
+  const [users, setUsers] = useState<DirectoryUser[]>([]);
+  const [isLoadingUsers, setIsLoadingUsers] = useState(false);
+  const [supabaseProfilesReady, setSupabaseProfilesReady] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [showSqlSetup, setShowSqlSetup] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+
   const [assignEmail, setAssignEmail] = useState('');
   const [assignRoleId, setAssignRoleId] = useState('admin');
   const [newRoleName, setNewRoleName] = useState('');
@@ -75,16 +94,51 @@ export function AdminRolesEditor({
     useState<RolePermissions>(EMPTY_CUSTOM_PERMS);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const assignableRoles = roleState.roles.filter((r) => r.id !== 'owner');
-  const knownSuggestions = authService
-    .listKnownAccounts()
-    .filter(
-      (acc) =>
-        acc.email.toLowerCase() !== OWNER_EMAIL &&
-        !roleState.assignments.some(
-          (a) => a.email.toLowerCase() === acc.email.toLowerCase(),
-        ),
+  const loadDirectory = useCallback(async () => {
+    const result = await userDirectoryService.listAllUsers(
+      roleState.assignments,
+      authService.listKnownAccounts(),
+      getConfiguredAdminEmails(),
     );
+    return result;
+  }, [roleState.assignments]);
+
+  const refreshUsers = useCallback(async () => {
+    setIsLoadingUsers(true);
+    try {
+      const result = await loadDirectory();
+      setUsers(result.users);
+      setSupabaseProfilesReady(result.supabaseProfilesReady);
+    } finally {
+      setIsLoadingUsers(false);
+    }
+  }, [loadDirectory]);
+
+  useEffect(() => {
+    let active = true;
+    void loadDirectory().then((result) => {
+      if (!active) return;
+      setUsers(result.users);
+      setSupabaseProfilesReady(result.supabaseProfilesReady);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadDirectory]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) => {
+      const roleName =
+        roleState.roles.find((r) => r.id === u.role)?.name ?? u.role;
+      return `${u.username} ${u.email} ${u.provider} ${roleName}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [users, userSearch, roleState.roles]);
+
+  const assignableRoles = roleState.roles.filter((r) => r.id !== 'owner');
 
   const runMutation = (fn: () => RoleState, notice: string) => {
     setErrorMsg('');
@@ -98,18 +152,24 @@ export function AdminRolesEditor({
     }
   };
 
+  const handleAssignRole = (targetEmail: string, roleId: string) => {
+    if (!isOwner) return;
+    const cleanEmail = targetEmail.trim().toLowerCase();
+    runMutation(
+      () => roleService.assignUserRole(currentUser.email, cleanEmail, roleId),
+      `Assigned "${roleService.getRoleById(roleId).name}" role to ${cleanEmail}`,
+    );
+    void userDirectoryService.syncRoleToSupabase(
+      currentUser.email,
+      cleanEmail,
+      roleId,
+    );
+  };
+
   const handleAssignSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!isOwner) return;
-    runMutation(
-      () =>
-        roleService.assignUserRole(
-          currentUser.email,
-          assignEmail,
-          assignRoleId,
-        ),
-      `Assigned "${roleService.getRoleById(assignRoleId).name}" role to ${assignEmail.trim().toLowerCase()}`,
-    );
+    handleAssignRole(assignEmail, assignRoleId);
     setAssignEmail('');
   };
 
@@ -130,6 +190,14 @@ export function AdminRolesEditor({
     setNewRoleName('');
     setNewRoleDesc('');
     setNewRolePerms(EMPTY_CUSTOM_PERMS);
+  };
+
+  const handleCopySql = async () => {
+    const copied = await copyTextToClipboard(SUPABASE_USER_DIRECTORY_SQL);
+    if (copied) {
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 2500);
+    }
   };
 
   return (
@@ -156,8 +224,8 @@ export function AdminRolesEditor({
             </h2>
             <p className="mt-1 text-xs text-blue-100/80">
               {isOwner
-                ? 'Only your account can create roles, modify role permissions, or assign roles to users.'
-                : `Only ${OWNER_EMAIL} can create, edit, or assign roles. You can view the current access table below.`}
+                ? 'Only your account can create roles, modify role permissions, or change user roles.'
+                : `Only ${OWNER_EMAIL} can create, edit, or assign roles. You can view all registered users and roles below.`}
             </p>
           </div>
         </div>
@@ -185,86 +253,203 @@ export function AdminRolesEditor({
         </div>
       )}
 
-      {/* Assign Role to User Email */}
+      {/* All Users Directory */}
       <section className="glass-panel rounded-2xl p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <UserPlus className="h-4 w-4 text-sky-300" />
-          <h3 className="font-display text-sm font-bold text-white">
-            Assign Account Roles
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Users className="h-4 w-4 text-sky-300" />
+            <div>
+              <h3 className="font-display text-sm font-bold text-white">
+                All Users Directory ({users.length})
+              </h3>
+              <p className="text-[11px] text-blue-100/75">
+                {supabaseProfilesReady
+                  ? 'Live synced with Supabase profiles + signed-in accounts.'
+                  : 'Showing signed-in sessions, pre-assigned emails, and local accounts.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSqlSetup((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                supabaseProfilesReady
+                  ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                  : 'border-sky-400/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+              }`}
+            >
+              <Database className="h-3.5 w-3.5" />
+              {supabaseProfilesReady
+                ? 'Supabase User Sync Active'
+                : 'Enable Global Supabase User Sync'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void refreshUsers()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/35 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.12]"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-sky-300 ${isLoadingUsers ? 'animate-spin' : ''}`}
+              />
+              Refresh
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleAssignSubmit} className="grid gap-3 sm:grid-cols-12">
-          <input
-            type="email"
-            required
-            disabled={!isOwner}
-            value={assignEmail}
-            onChange={(e) => setAssignEmail(e.target.value)}
-            placeholder="User email (e.g. moderator@gmail.com)"
-            className="glass-input sm:col-span-6 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-blue-200/45 outline-none disabled:opacity-50"
-          />
-          <select
-            disabled={!isOwner}
-            value={assignRoleId}
-            onChange={(e) => setAssignRoleId(e.target.value)}
-            className="glass-input sm:col-span-4 rounded-xl px-3 py-2.5 text-xs text-white outline-none disabled:opacity-50"
-          >
-            {assignableRoles.map((r) => (
-              <option key={r.id} value={r.id} className="bg-slate-950">
-                {r.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            disabled={!isOwner}
-            className="glass-shine sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 via-blue-400 to-indigo-400 px-3 py-2.5 text-xs font-bold text-slate-950 disabled:opacity-45"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Assign
-          </button>
-        </form>
-
-        {isOwner && knownSuggestions.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-blue-100/75">
-            <span>Quick select:</span>
-            {knownSuggestions.map((acc) => (
+        {showSqlSetup && (
+          <div className="rounded-xl border border-sky-400/40 bg-[#050b24]/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-blue-100/85">
+                Run this once in your{' '}
+                <a
+                  href="https://supabase.com/dashboard/project/fxnndghjtogrobiekarq/sql/new"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-sky-300 underline"
+                >
+                  Supabase SQL Editor
+                </a>{' '}
+                to automatically sync all existing &amp; future Google/Email sign-ins across every device:
+              </div>
               <button
-                key={acc.email}
                 type="button"
-                onClick={() => setAssignEmail(acc.email)}
-                className="rounded-lg border border-white/30 bg-white/[0.05] px-2.5 py-1 font-mono text-[10px] text-sky-200 hover:bg-white/[0.12]"
+                onClick={() => void handleCopySql()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/35 bg-white/[0.08] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.15]"
               >
-                {acc.email}
+                {copiedSql ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-300" />
+                    Copied SQL
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-sky-300" />
+                    Copy SQL
+                  </>
+                )}
               </button>
-            ))}
+            </div>
+            <pre className="max-h-48 overflow-auto rounded-lg border border-white/25 bg-black/40 p-3 font-mono text-[10px] leading-relaxed text-sky-100">
+              {SUPABASE_USER_DIRECTORY_SQL}
+            </pre>
           </div>
         )}
 
-        <div className="space-y-2 pt-2">
-          {roleState.assignments.map((entry) => {
+        {/* Search + Pre-Assign Email */}
+        <div className="grid gap-3 lg:grid-cols-12">
+          <div className="relative lg:col-span-5">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-blue-200/70" />
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Search all users by name, email, role..."
+              className="glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs text-white placeholder-blue-200/45 outline-none"
+            />
+          </div>
+
+          <form
+            onSubmit={handleAssignSubmit}
+            className="grid gap-2 sm:grid-cols-12 lg:col-span-7"
+          >
+            <input
+              type="email"
+              required
+              disabled={!isOwner}
+              value={assignEmail}
+              onChange={(e) => setAssignEmail(e.target.value)}
+              placeholder="Pre-assign role by email (e.g. player@gmail.com)"
+              className="glass-input sm:col-span-6 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-blue-200/45 outline-none disabled:opacity-50"
+            />
+            <select
+              aria-label="Select role for new user email"
+              disabled={!isOwner}
+              value={assignRoleId}
+              onChange={(e) => setAssignRoleId(e.target.value)}
+              className="glass-input sm:col-span-3 rounded-xl px-3 py-2.5 text-xs text-white outline-none disabled:opacity-50"
+            >
+              {assignableRoles.map((r) => (
+                <option key={r.id} value={r.id} className="bg-slate-950">
+                  {r.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={!isOwner}
+              className="glass-shine sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 via-blue-400 to-indigo-400 px-3 py-2.5 text-xs font-bold text-slate-950 disabled:opacity-45"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Add / Set Role
+            </button>
+          </form>
+        </div>
+
+        {/* Full User List */}
+        <div className="space-y-2 pt-1">
+          {filteredUsers.map((user) => {
             const roleDef =
-              roleState.roles.find((r) => r.id === entry.roleId) ??
+              roleState.roles.find((r) => r.id === user.role) ??
               roleState.roles[roleState.roles.length - 1];
-            const isEntryOwner = entry.email.toLowerCase() === OWNER_EMAIL;
+            const isEntryOwner = user.email.toLowerCase() === OWNER_EMAIL;
+            const hasExplicitAssignment = roleState.assignments.some(
+              (a) => a.email.toLowerCase() === user.email.toLowerCase(),
+            );
+            const initial = (user.username || user.email).slice(0, 1).toUpperCase();
+
             return (
               <div
-                key={entry.email}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/30 bg-white/[0.04] px-3.5 py-2.5"
+                key={user.email}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/30 bg-white/[0.04] px-3.5 py-2.5 transition-colors hover:border-white/45"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {isEntryOwner && (
-                    <Crown className="h-4 w-4 shrink-0 text-amber-300" />
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.username}
+                      className="h-8 w-8 shrink-0 rounded-full border border-white/40 object-cover"
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+                        isEntryOwner
+                          ? 'border-amber-400/60 bg-amber-500/25 text-amber-200'
+                          : 'border-white/35 bg-white/10 text-sky-200'
+                      }`}
+                    >
+                      {initial}
+                    </div>
                   )}
-                  <span className="truncate font-mono text-xs text-white">
-                    {entry.email}
-                  </span>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${ROLE_BADGE_CLASSES[roleDef.badgeColor]}`}
-                  >
-                    {roleDef.name}
-                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isEntryOwner && (
+                        <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      )}
+                      <span className="truncate text-xs font-bold text-white">
+                        {user.username}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${ROLE_BADGE_CLASSES[roleDef.badgeColor]}`}
+                      >
+                        {roleDef.name}
+                      </span>
+                      <span className="rounded-md border border-white/25 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] uppercase text-blue-100/75">
+                        {user.provider}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-blue-100/75">
+                      <span className="truncate">{user.email}</span>
+                      {user.lastSeenAt && (
+                        <span className="text-[10px] text-sky-200/70">
+                          • active {new Date(user.lastSeenAt).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {isEntryOwner ? (
@@ -275,20 +460,10 @@ export function AdminRolesEditor({
                 ) : (
                   <div className="flex items-center gap-2">
                     <select
-                      aria-label={`Role for ${entry.email}`}
+                      aria-label={`Role for ${user.email}`}
                       disabled={!isOwner}
-                      value={entry.roleId}
-                      onChange={(e) =>
-                        runMutation(
-                          () =>
-                            roleService.assignUserRole(
-                              currentUser.email,
-                              entry.email,
-                              e.target.value,
-                            ),
-                          `Updated ${entry.email} to "${roleService.getRoleById(e.target.value).name}"`,
-                        )
-                      }
+                      value={roleDef.id}
+                      onChange={(e) => handleAssignRole(user.email, e.target.value)}
                       className="glass-input rounded-lg px-2.5 py-1.5 text-xs text-white outline-none disabled:opacity-50"
                     >
                       {assignableRoles.map((r) => (
@@ -297,38 +472,49 @@ export function AdminRolesEditor({
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      disabled={!isOwner}
-                      onClick={() =>
-                        runMutation(
-                          () =>
-                            roleService.removeUserAssignment(
-                              currentUser.email,
-                              entry.email,
-                            ),
-                          `Removed custom assignment for ${entry.email}`,
-                        )
-                      }
-                      title="Remove assignment"
-                      className="rounded-lg border border-rose-400/40 bg-rose-500/15 p-1.5 text-rose-200 hover:bg-rose-500/30 disabled:opacity-40"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {hasExplicitAssignment && (
+                      <button
+                        type="button"
+                        disabled={!isOwner}
+                        onClick={() =>
+                          runMutation(
+                            () =>
+                              roleService.removeUserAssignment(
+                                currentUser.email,
+                                user.email,
+                              ),
+                            `Reset ${user.email} back to default role`,
+                          )
+                        }
+                        title="Reset custom role override"
+                        className="rounded-lg border border-rose-400/40 bg-rose-500/15 p-1.5 text-rose-200 hover:bg-rose-500/30 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
             );
           })}
+
+          {filteredUsers.length === 0 && (
+            <div className="rounded-xl border border-white/25 bg-white/[0.03] p-6 text-center text-xs text-blue-100/75">
+              No users match "{userSearch}".
+            </div>
+          )}
         </div>
       </section>
 
       {/* Role Definitions & Permissions */}
       <section className="glass-panel rounded-2xl p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-display text-sm font-bold text-white">
-            Roles &amp; Permissions Matrix ({roleState.roles.length})
-          </h3>
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-sky-300" />
+            <h3 className="font-display text-sm font-bold text-white">
+              Roles &amp; Permissions Matrix ({roleState.roles.length})
+            </h3>
+          </div>
           <span className="font-mono text-[10px] text-blue-200/75">
             Role editing locked to {OWNER_EMAIL}
           </span>
