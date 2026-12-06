@@ -160,6 +160,13 @@ export function AdminPage({
   const permissions = roleService.getPermissionsForUser(currentUser);
   const currentRoleDef = roleService.getRoleById(currentUser.role);
   const isOwner = isOwnerAccount(currentUser.email);
+  const canSeeRoles = isOwner && permissions.manageRoles;
+  const visibleTabs = useMemo(
+    () => SIDEBAR_TABS.filter((tab) => tab.id !== 'roles' || canSeeRoles),
+    [canSeeRoles],
+  );
+  const safeActiveTab: AdminTabId =
+    activeTab === 'roles' && !canSeeRoles ? 'overview' : activeTab;
 
   const stats = useMemo(() => {
     const totalDownloads = resources.reduce((sum, r) => sum + r.downloads, 0);
@@ -286,27 +293,21 @@ export function AdminPage({
             aria-label="Admin sections"
             className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible"
           >
-            {SIDEBAR_TABS.map(({ id, label, Icon }) => {
-              const active = activeTab === id;
-              const isLockedRolesTab = id === 'roles' && !isOwner;
+            {visibleTabs.map(({ id, label, Icon }) => {
+              const active = safeActiveTab === id;
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
-                  className={`flex shrink-0 items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all ${
+                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all ${
                     active
                       ? 'border border-white/55 bg-white/[0.12] text-white shadow-[0_0_20px_rgba(56,189,248,0.22)]'
                       : 'border border-transparent text-blue-100/75 hover:border-white/30 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-sky-300' : ''}`} />
-                    <span>{label}</span>
-                  </span>
-                  {isLockedRolesTab && (
-                    <Lock className="h-3 w-3 shrink-0 text-rose-300/80" />
-                  )}
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-sky-300' : ''}`} />
+                  <span>{label}</span>
                 </button>
               );
             })}
@@ -353,7 +354,7 @@ export function AdminPage({
                 <span>Standalone Admin Control Page • #/admin</span>
               </div>
               <h1 className="font-display text-xl sm:text-2xl font-bold text-white">
-                {SIDEBAR_TABS.find((t) => t.id === activeTab)?.label}
+                {visibleTabs.find((t) => t.id === safeActiveTab)?.label}
               </h1>
             </div>
 
@@ -402,7 +403,7 @@ export function AdminPage({
 
         {/* Active Admin Tab Content */}
         <main className="flex-1 p-4 sm:p-8 space-y-6">
-          {activeTab === 'overview' && (
+          {safeActiveTab === 'overview' && (
             <div className="space-y-6 animate-fade-up">
               {/* 4 KPI Cards */}
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -564,7 +565,7 @@ export function AdminPage({
             </div>
           )}
 
-          {activeTab === 'resources' &&
+          {safeActiveTab === 'resources' &&
             (!permissions.manageResources ? (
               <PermissionLockedCard sectionLabel="Catalog Resources" />
             ) : (
@@ -853,7 +854,7 @@ export function AdminPage({
             </section>
             ))}
 
-          {activeTab === 'videos' &&
+          {safeActiveTab === 'videos' &&
             (!permissions.manageVideos ? (
               <PermissionLockedCard sectionLabel="YouTube Videos" />
             ) : (
@@ -975,7 +976,7 @@ export function AdminPage({
             </section>
             ))}
 
-          {activeTab === 'homepage' &&
+          {safeActiveTab === 'homepage' &&
             (!permissions.manageCms ? (
               <PermissionLockedCard sectionLabel="Site Text & CMS" />
             ) : (
@@ -985,7 +986,7 @@ export function AdminPage({
               />
             ))}
 
-          {activeTab === 'reviews_faq' &&
+          {safeActiveTab === 'reviews_faq' &&
             (!permissions.manageCms ? (
               <PermissionLockedCard sectionLabel="Reviews & FAQ" />
             ) : (
@@ -995,7 +996,7 @@ export function AdminPage({
               />
             ))}
 
-          {activeTab === 'theme' &&
+          {safeActiveTab === 'theme' &&
             (!permissions.manageTheme ? (
               <PermissionLockedCard sectionLabel="Theme & Branding" />
             ) : (
@@ -1006,7 +1007,7 @@ export function AdminPage({
               />
             ))}
 
-          {activeTab === 'roles' && (
+          {safeActiveTab === 'roles' && canSeeRoles && (
             <AdminRolesEditor
               currentUser={currentUser}
               roleState={roleState}
