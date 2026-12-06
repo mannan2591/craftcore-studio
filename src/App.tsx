@@ -19,8 +19,14 @@ import {
   localResourceService,
   triggerResourceDownload,
 } from './services/resourceService';
+import { roleService } from './services/roleService';
 import { videoService } from './services/videoService';
-import type { AuthUser, SignInCredentials, SignUpPayload } from './types/auth';
+import type {
+  AuthUser,
+  RoleState,
+  SignInCredentials,
+  SignUpPayload,
+} from './types/auth';
 import type { SiteConfig } from './types/cms';
 import {
   RESOURCE_CATEGORIES,
@@ -97,6 +103,10 @@ export function App() {
     getSavedSession(),
   );
 
+  const [roleState, setRoleState] = useState<RoleState>(() =>
+    roleService.getState(),
+  );
+
   const initialHash = useMemo(() => parseHashState(), []);
 
   const [pendingProductId, setPendingProductId] = useState<string | null>(() => {
@@ -111,15 +121,16 @@ export function App() {
 
   const [route, setRoute] = useState<AppRoute>(() => {
     const session = getSavedSession();
+    const hasAdmin = roleService.getPermissionsForUser(session).accessAdmin;
     if (initialHash.productId) {
       return session ? 'storefront' : 'signin';
     }
-    if (initialHash.route === 'admin' && session?.role === 'admin') return 'admin';
+    if (initialHash.route === 'admin' && hasAdmin) return 'admin';
     if (initialHash.route === 'storefront' && session) return 'storefront';
     if (initialHash.route === 'signin' || initialHash.route === 'signup') {
-      return session ? (session.role === 'admin' ? 'admin' : 'storefront') : initialHash.route;
+      return session ? (hasAdmin ? 'admin' : 'storefront') : initialHash.route;
     }
-    return session ? (session.role === 'admin' ? 'admin' : 'storefront') : 'home';
+    return session ? (hasAdmin ? 'admin' : 'storefront') : 'home';
   });
 
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('All');
@@ -181,7 +192,7 @@ export function App() {
         return;
       }
       if (parsed.route === 'admin') {
-        if (currentUser?.role === 'admin') {
+        if (roleService.getPermissionsForUser(currentUser).accessAdmin) {
           setRoute('admin');
         } else {
           setRoute(currentUser ? 'storefront' : 'signin');
@@ -219,7 +230,9 @@ export function App() {
           setRoute('storefront');
           writeHashRoute('storefront', parsed.productId);
         } else {
-          const dest: AppRoute = sessionUser.role === 'admin' ? 'admin' : 'storefront';
+          const dest: AppRoute = roleService.getPermissionsForUser(sessionUser).accessAdmin
+            ? 'admin'
+            : 'storefront';
           setRoute(dest);
           writeHashRoute(dest);
         }
@@ -239,7 +252,9 @@ export function App() {
           setRoute('storefront');
           writeHashRoute('storefront', parsed.productId);
         } else {
-          const dest: AppRoute = sessionUser.role === 'admin' ? 'admin' : 'storefront';
+          const dest: AppRoute = roleService.getPermissionsForUser(sessionUser).accessAdmin
+            ? 'admin'
+            : 'storefront';
           setRoute(dest);
           writeHashRoute(dest);
         }
@@ -252,15 +267,23 @@ export function App() {
     };
   }, []);
 
-  const isAdminSession = currentUser?.role === 'admin';
+  const userPermissions = roleService.getPermissionsForUser(currentUser);
+  const isAdminSession = userPermissions.accessAdmin;
   const isOnAdminPage = isAdminSession && route === 'admin';
 
+  const handleRoleStateChange = (next: RoleState, notice: string) => {
+    setRoleState(next);
+    showToast(notice);
+  };
+
   const handleUpdateSiteConfig = (next: SiteConfig) => {
+    if (!userPermissions.manageCms && !userPermissions.manageTheme) return;
     const saved = cmsService.saveConfig(next);
     setSiteConfig(saved);
   };
 
   const handleConfirmResetCms = () => {
+    if (!userPermissions.manageTheme) return;
     const defaults = cmsService.resetConfig();
     setSiteConfig(defaults);
     setIsConfirmResetCmsOpen(false);
@@ -275,12 +298,13 @@ export function App() {
       navigateTo('storefront', targetId);
       return;
     }
-    if (user.role === 'admin') {
+    const roleDef = roleService.getRoleById(user.role);
+    if (roleService.getPermissionsForUser(user).accessAdmin) {
       navigateTo('admin');
-      showToast(`Signed in as ${user.username} (Admin Page)`);
+      showToast(`Signed in as ${user.username} (${roleDef.name})`);
     } else {
       navigateTo('storefront');
-      showToast(`Welcome, ${user.username}!`);
+      showToast(`Welcome, ${user.username} (${roleDef.name})!`);
     }
   };
 
@@ -293,16 +317,7 @@ export function App() {
   const handleSignUp = async (payload: SignUpPayload) => {
     const user = await authService.signUp(payload);
     setCurrentUser(user);
-    if (pendingProductId) {
-      const targetId = pendingProductId;
-      setPendingProductId(null);
-      setSelectedResourceId(targetId);
-      navigateTo('storefront', targetId);
-      showToast(`Account created! Opening shared product...`);
-    } else {
-      navigateTo('storefront');
-      showToast(`Account created! Welcome, ${user.username}`);
-    }
+    completePostAuthRedirect(user);
   };
 
   const handleGoogleSignIn = async () => {
@@ -331,21 +346,21 @@ export function App() {
   };
 
   const handleAddVideo = (input: ShowcaseVideoInput) => {
-    if (!isAdminSession) return;
+    if (!userPermissions.manageVideos) return;
     const created = videoService.addVideo(input);
     setVideos((prev) => [created, ...prev]);
     showToast(`Added YouTube video "${created.title}"`);
   };
 
   const handleDeleteVideo = (id: string) => {
-    if (!isAdminSession) return;
+    if (!userPermissions.manageVideos) return;
     const next = videoService.deleteVideo(id);
     setVideos(next);
     showToast('Removed YouTube video');
   };
 
   const handleResetVideos = () => {
-    if (!isAdminSession) return;
+    if (!userPermissions.manageVideos) return;
     const next = videoService.resetStarterVideos();
     setVideos(next);
     showToast('Restored sample YouTube showcase videos');
@@ -462,7 +477,7 @@ export function App() {
     fileBlob: File | null,
     editingId?: string,
   ) => {
-    if (!isAdminSession) return;
+    if (!userPermissions.manageResources) return;
     if (editingId) {
       const updated = await localResourceService.updateResource(
         editingId,
@@ -481,7 +496,7 @@ export function App() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!pendingDelete || !isAdminSession) return;
+    if (!pendingDelete || !userPermissions.manageResources) return;
     const target = pendingDelete;
     await localResourceService.deleteResource(target.id);
     setResources((prev) => prev.filter((item) => item.id !== target.id));
@@ -493,7 +508,7 @@ export function App() {
   };
 
   const handleLoadSamples = async () => {
-    if (!isAdminSession) return;
+    if (!userPermissions.manageResources) return;
     const samples = await localResourceService.loadStarterSamples();
     setResources(samples);
     handleResetFilters();
@@ -501,7 +516,7 @@ export function App() {
   };
 
   const handleConfirmClearCatalog = async () => {
-    if (!isAdminSession) return;
+    if (!userPermissions.manageResources) return;
     const empty = await localResourceService.clearCatalog();
     setResources(empty);
     setIsConfirmClearOpen(false);
@@ -606,6 +621,8 @@ export function App() {
           resources={resources}
           videos={videos}
           siteConfig={siteConfig}
+          roleState={roleState}
+          onRoleStateChange={handleRoleStateChange}
           onUpdateConfig={handleUpdateSiteConfig}
           onResetAllCms={() => setIsConfirmResetCmsOpen(true)}
           onOpenUpload={() => {

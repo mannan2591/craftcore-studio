@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Box,
+  Crown,
   Database,
   Download,
   Edit3,
@@ -10,6 +11,7 @@ import {
   Home,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   MessageSquareQuote,
   Palette,
@@ -22,12 +24,18 @@ import {
   Star,
   Store,
   Trash2,
+  Users,
   Video,
   X,
 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { formatCompactNumber } from '../services/resourceService';
-import type { AuthUser } from '../types/auth';
+import {
+  isOwnerAccount,
+  ROLE_BADGE_CLASSES,
+  roleService,
+} from '../services/roleService';
+import type { AuthUser, RoleState } from '../types/auth';
 import type { SiteConfig } from '../types/cms';
 import {
   RESOURCE_CATEGORIES,
@@ -44,6 +52,7 @@ import {
   ReviewsFaqEditor,
   ThemeBrandingEditor,
 } from './AdminCmsEditors';
+import { AdminRolesEditor } from './AdminRolesEditor';
 import { BrandLogo } from './BrandLogo';
 import { CategoryBadge } from './CategoryBadge';
 
@@ -53,13 +62,16 @@ type AdminTabId =
   | 'videos'
   | 'homepage'
   | 'reviews_faq'
-  | 'theme';
+  | 'theme'
+  | 'roles';
 
 interface AdminPageProps {
   currentUser: AuthUser;
   resources: Resource[];
   videos: ShowcaseVideo[];
   siteConfig: SiteConfig;
+  roleState: RoleState;
+  onRoleStateChange: (next: RoleState, notice: string) => void;
   onUpdateConfig: (next: SiteConfig) => void;
   onResetAllCms: () => void;
   onOpenUpload: () => void;
@@ -90,13 +102,31 @@ const SIDEBAR_TABS: Array<{
   { id: 'homepage', label: 'Site Text & CMS', Icon: FileEdit },
   { id: 'reviews_faq', label: 'Reviews & FAQ', Icon: MessageSquareQuote },
   { id: 'theme', label: 'Theme & Branding', Icon: Palette },
+  { id: 'roles', label: 'Roles & Access', Icon: Users },
 ];
+
+function PermissionLockedCard({ sectionLabel }: { sectionLabel: string }) {
+  return (
+    <div className="glass-panel animate-fade-up flex flex-col items-center justify-center rounded-2xl p-10 text-center">
+      <Lock className="mb-3 h-7 w-7 text-rose-300" />
+      <h2 className="font-display text-base font-bold text-white">
+        {sectionLabel} Restricted
+      </h2>
+      <p className="mt-1 max-w-md text-xs text-blue-100/75">
+        Your current role does not have permission to edit {sectionLabel.toLowerCase()}. Ask{' '}
+        <span className="font-mono text-amber-200">mannanmelody@gmail.com</span> to enable this permission.
+      </p>
+    </div>
+  );
+}
 
 export function AdminPage({
   currentUser,
   resources,
   videos,
   siteConfig,
+  roleState,
+  onRoleStateChange,
   onUpdateConfig,
   onResetAllCms,
   onOpenUpload,
@@ -126,6 +156,10 @@ export function AdminPage({
   const [vidDuration, setVidDuration] = useState('04:30');
   const [vidDesc, setVidDesc] = useState('');
   const [vidError, setVidError] = useState('');
+
+  const permissions = roleService.getPermissionsForUser(currentUser);
+  const currentRoleDef = roleService.getRoleById(currentUser.role);
+  const isOwner = isOwnerAccount(currentUser.email);
 
   const stats = useMemo(() => {
     const totalDownloads = resources.reduce((sum, r) => sum + r.downloads, 0);
@@ -227,9 +261,20 @@ export function AdminPage({
           </div>
 
           <div className="rounded-xl border border-amber-400/45 bg-amber-500/[0.08] px-3 py-2 text-xs">
-            <div className="flex items-center gap-2 font-semibold text-amber-200">
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
-              <span>{currentUser.username}</span>
+            <div className="flex items-center justify-between gap-2 font-semibold text-amber-200">
+              <div className="flex items-center gap-2 min-w-0">
+                {isOwner ? (
+                  <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                )}
+                <span className="truncate">{currentUser.username}</span>
+              </div>
+              <span
+                className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${ROLE_BADGE_CLASSES[currentRoleDef.badgeColor]}`}
+              >
+                {currentRoleDef.name}
+              </span>
             </div>
             <div className="mt-0.5 truncate font-mono text-[10px] text-blue-100/75">
               {currentUser.email}
@@ -243,19 +288,25 @@ export function AdminPage({
           >
             {SIDEBAR_TABS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
+              const isLockedRolesTab = id === 'roles' && !isOwner;
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all ${
+                  className={`flex shrink-0 items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all ${
                     active
                       ? 'border border-white/55 bg-white/[0.12] text-white shadow-[0_0_20px_rgba(56,189,248,0.22)]'
                       : 'border border-transparent text-blue-100/75 hover:border-white/30 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-sky-300' : ''}`} />
-                  <span>{label}</span>
+                  <span className="flex items-center gap-2.5">
+                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-sky-300' : ''}`} />
+                    <span>{label}</span>
+                  </span>
+                  {isLockedRolesTab && (
+                    <Lock className="h-3 w-3 shrink-0 text-rose-300/80" />
+                  )}
                 </button>
               );
             })}
@@ -316,14 +367,16 @@ export function AdminPage({
                 <span className="hidden sm:inline">Backup JSON</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenUpload}
-                className="glass-shine inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 via-blue-400 to-indigo-400 px-4 py-2 text-xs font-bold text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.4)] transition-all hover:-translate-y-0.5"
-              >
-                <Plus className="h-4 w-4 stroke-[2.5]" />
-                <span>Publish Resource</span>
-              </button>
+              {permissions.manageResources && (
+                <button
+                  type="button"
+                  onClick={onOpenUpload}
+                  className="glass-shine inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 via-blue-400 to-indigo-400 px-4 py-2 text-xs font-bold text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.4)] transition-all hover:-translate-y-0.5"
+                >
+                  <Plus className="h-4 w-4 stroke-[2.5]" />
+                  <span>Publish Resource</span>
+                </button>
+              )}
 
               <div className="flex items-center gap-1.5 lg:hidden">
                 <button
@@ -511,8 +564,11 @@ export function AdminPage({
             </div>
           )}
 
-          {activeTab === 'resources' && (
-            <section className="glass-panel animate-fade-up rounded-2xl p-4 sm:p-5 space-y-4">
+          {activeTab === 'resources' &&
+            (!permissions.manageResources ? (
+              <PermissionLockedCard sectionLabel="Catalog Resources" />
+            ) : (
+              <section className="glass-panel animate-fade-up rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {ADMIN_CATEGORIES.map((cat) => {
@@ -795,10 +851,13 @@ export function AdminPage({
                 ))}
               </div>
             </section>
-          )}
+            ))}
 
-          {activeTab === 'videos' && (
-            <section className="glass-panel animate-fade-up rounded-2xl p-5 space-y-5">
+          {activeTab === 'videos' &&
+            (!permissions.manageVideos ? (
+              <PermissionLockedCard sectionLabel="YouTube Videos" />
+            ) : (
+              <section className="glass-panel animate-fade-up rounded-2xl p-5 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display text-lg font-bold text-white">
@@ -914,27 +973,44 @@ export function AdminPage({
                 })}
               </div>
             </section>
-          )}
+            ))}
 
-          {activeTab === 'homepage' && (
-            <HomepageCmsEditor
-              siteConfig={siteConfig}
-              onUpdateConfig={onUpdateConfig}
-            />
-          )}
+          {activeTab === 'homepage' &&
+            (!permissions.manageCms ? (
+              <PermissionLockedCard sectionLabel="Site Text & CMS" />
+            ) : (
+              <HomepageCmsEditor
+                siteConfig={siteConfig}
+                onUpdateConfig={onUpdateConfig}
+              />
+            ))}
 
-          {activeTab === 'reviews_faq' && (
-            <ReviewsFaqEditor
-              siteConfig={siteConfig}
-              onUpdateConfig={onUpdateConfig}
-            />
-          )}
+          {activeTab === 'reviews_faq' &&
+            (!permissions.manageCms ? (
+              <PermissionLockedCard sectionLabel="Reviews & FAQ" />
+            ) : (
+              <ReviewsFaqEditor
+                siteConfig={siteConfig}
+                onUpdateConfig={onUpdateConfig}
+              />
+            ))}
 
-          {activeTab === 'theme' && (
-            <ThemeBrandingEditor
-              siteConfig={siteConfig}
-              onUpdateConfig={onUpdateConfig}
-              onResetAllCms={onResetAllCms}
+          {activeTab === 'theme' &&
+            (!permissions.manageTheme ? (
+              <PermissionLockedCard sectionLabel="Theme & Branding" />
+            ) : (
+              <ThemeBrandingEditor
+                siteConfig={siteConfig}
+                onUpdateConfig={onUpdateConfig}
+                onResetAllCms={onResetAllCms}
+              />
+            ))}
+
+          {activeTab === 'roles' && (
+            <AdminRolesEditor
+              currentUser={currentUser}
+              roleState={roleState}
+              onRoleStateChange={onRoleStateChange}
             />
           )}
         </main>

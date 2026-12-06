@@ -1,4 +1,50 @@
-export type UserRole = 'user' | 'admin';
+export type BuiltInRoleId =
+  | 'owner'
+  | 'admin'
+  | 'moderator'
+  | 'creator'
+  | 'vip'
+  | 'user';
+
+export type UserRole = BuiltInRoleId | (string & {});
+
+export type RoleBadgeColor =
+  | 'amber'
+  | 'sky'
+  | 'indigo'
+  | 'emerald'
+  | 'rose'
+  | 'slate';
+
+export interface RolePermissions {
+  accessAdmin: boolean;
+  manageResources: boolean;
+  manageVideos: boolean;
+  manageCms: boolean;
+  manageTheme: boolean;
+  manageRoles: boolean;
+}
+
+export interface RoleDefinition {
+  id: string;
+  name: string;
+  badgeColor: RoleBadgeColor;
+  description: string;
+  isSystem: boolean;
+  permissions: RolePermissions;
+}
+
+export interface UserRoleAssignment {
+  email: string;
+  roleId: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface RoleState {
+  roles: RoleDefinition[];
+  assignments: UserRoleAssignment[];
+}
 
 export type AuthProvider = 'email' | 'google';
 

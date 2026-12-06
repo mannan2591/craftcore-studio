@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { AuthUser } from '../types/auth';
+import { ROLE_BADGE_CLASSES, roleService } from '../services/roleService';
 import type { SiteConfig } from '../types/cms';
 import {
   RESOURCE_CATEGORIES,
@@ -72,7 +73,8 @@ export function Navbar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const isAdminUser = currentUser?.role === 'admin';
+  const isAdminUser = roleService.getPermissionsForUser(currentUser).accessAdmin;
+  const userRoleDef = currentUser ? roleService.getRoleById(currentUser.role) : null;
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/35 bg-[#050b24]/[0.05] backdrop-blur-xl shadow-[0_8px_32px_rgba(2,6,23,0.45)]">
@@ -173,6 +175,13 @@ export function Navbar({
                   <span className="text-xs font-semibold text-white">
                     {currentUser.username}
                   </span>
+                  {userRoleDef && (
+                    <span
+                      className={`rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${ROLE_BADGE_CLASSES[userRoleDef.badgeColor]}`}
+                    >
+                      {userRoleDef.name}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"

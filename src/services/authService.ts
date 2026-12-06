@@ -6,6 +6,12 @@ import type {
   SignUpPayload,
   UserRole,
 } from '../types/auth';
+import {
+  isOwnerAccount,
+  normalizeEmail,
+  OWNER_EMAIL,
+  roleService,
+} from './roleService';
 
 interface StoredAccount extends AuthUser {
   password: string;
@@ -58,22 +64,36 @@ export const DEMO_ACCOUNTS = {
 
 function getConfiguredAdminEmails(): string[] {
   const raw = (import.meta.env.ADMIN_EMAILS as string | undefined) || '';
-  return raw
+  const list = raw
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+  if (!list.includes(OWNER_EMAIL)) {
+    list.unshift(OWNER_EMAIL);
+  }
+  return list;
 }
 
-function resolveSupabaseRole(sbUser: SupabaseUser): UserRole {
-  const appRole = sbUser.app_metadata?.role;
-  const userRole = sbUser.user_metadata?.role;
+function resolveRoleForEmail(
+  email: string,
+  fallbackRole: UserRole = 'user',
+  sbUser?: SupabaseUser,
+): UserRole {
+  const normalized = normalizeEmail(email);
+  if (isOwnerAccount(normalized)) return 'owner';
+
+  const assigned = roleService.getAssignedRoleForEmail(normalized);
+  if (assigned) return assigned;
+
+  const appRole = sbUser?.app_metadata?.role as string | undefined;
+  const userRole = sbUser?.user_metadata?.role as string | undefined;
   if (appRole === 'admin' || userRole === 'admin') return 'admin';
 
-  const email = sbUser.email?.toLowerCase() ?? '';
-  if (email && getConfiguredAdminEmails().includes(email)) {
+  if (normalized && getConfiguredAdminEmails().includes(normalized)) {
     return 'admin';
   }
-  return 'user';
+
+  return fallbackRole === 'owner' ? 'admin' : fallbackRole;
 }
 
 function mapSupabaseUser(sbUser: SupabaseUser): AuthUser {
@@ -93,7 +113,7 @@ function mapSupabaseUser(sbUser: SupabaseUser): AuthUser {
     id: sbUser.id,
     username,
     email,
-    role: resolveSupabaseRole(sbUser),
+    role: resolveRoleForEmail(email, 'user', sbUser),
     provider,
     avatarUrl: (meta.avatar_url as string | undefined) || (meta.picture as string | undefined),
     createdAt: sbUser.created_at || new Date().toISOString(),
@@ -131,7 +151,7 @@ function toPublicUser(account: StoredAccount): AuthUser {
     id: account.id,
     username: account.username,
     email: account.email,
-    role: account.role,
+    role: resolveRoleForEmail(account.email, account.role),
     provider: account.provider ?? 'email',
     avatarUrl: account.avatarUrl,
     createdAt: account.createdAt,
@@ -144,7 +164,10 @@ export function getSavedSession(): AuthUser | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AuthUser;
     if (!parsed?.id || !parsed?.email) return null;
-    return parsed;
+    return {
+      ...parsed,
+      role: resolveRoleForEmail(parsed.email, parsed.role),
+    };
   } catch {
     return null;
   }
@@ -318,6 +341,14 @@ export const authService = {
     const publicUser = toPublicUser(newAccount);
     saveSession(publicUser);
     return publicUser;
+  },
+
+  listKnownAccounts(): Array<{ email: string; username: string; provider: string }> {
+    return readAccounts().map((acc) => ({
+      email: acc.email,
+      username: acc.username,
+      provider: acc.provider ?? 'email',
+    }));
   },
 
   async signOut(): Promise<void> {

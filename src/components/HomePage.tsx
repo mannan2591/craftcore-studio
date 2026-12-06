@@ -28,6 +28,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatCompactNumber } from '../services/resourceService';
 import type { AuthUser } from '../types/auth';
+import { roleService } from '../services/roleService';
 import type { SiteConfig } from '../types/cms';
 import type { CategoryFilter, Resource, ResourceCategory } from '../types/resource';
 import type { ShowcaseVideo } from '../types/video';
@@ -87,7 +88,7 @@ export function HomePage({
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(null);
   const quickSearchRef = useRef<HTMLInputElement>(null);
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = roleService.getPermissionsForUser(currentUser).accessAdmin;
   const { branding, homepage } = siteConfig;
 
   useEffect(() => {
