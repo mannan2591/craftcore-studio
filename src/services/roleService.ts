@@ -126,6 +126,12 @@ const DEFAULT_ASSIGNMENTS: UserRoleAssignment[] = [
     updatedBy: OWNER_EMAIL,
   },
   {
+    email: 'realashikhu@gmail.com',
+    roleId: 'admin',
+    updatedAt: '2026-12-06T00:00:00Z',
+    updatedBy: OWNER_EMAIL,
+  },
+  {
     email: 'admin@craftcore.studio',
     roleId: 'admin',
     updatedAt: '2026-12-04T00:00:00Z',
@@ -221,9 +227,13 @@ function normalizeState(raw: Partial<RoleState> | null): RoleState {
     });
   }
 
-  // Ensure admin@craftcore.studio keeps default 'admin' unless explicitly reassigned
-  if (!raw?.assignments && !assignByEmail.has('admin@craftcore.studio')) {
-    assignByEmail.set('admin@craftcore.studio', DEFAULT_ASSIGNMENTS[1]);
+  // Ensure default admin assignments stay seeded unless assignments already existed
+  if (!raw?.assignments) {
+    for (const def of DEFAULT_ASSIGNMENTS) {
+      if (def.email !== OWNER_EMAIL && !assignByEmail.has(def.email)) {
+        assignByEmail.set(def.email, def);
+      }
+    }
   }
 
   return {

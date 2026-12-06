@@ -68,8 +68,10 @@ function getConfiguredAdminEmails(): string[] {
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  if (!list.includes(OWNER_EMAIL)) {
-    list.unshift(OWNER_EMAIL);
+  for (const builtIn of [OWNER_EMAIL, 'realashikhu@gmail.com']) {
+    if (!list.includes(builtIn)) {
+      list.unshift(builtIn);
+    }
   }
   return list;
 }
